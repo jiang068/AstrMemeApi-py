@@ -1,0 +1,13 @@
+# GScore表情包插件依赖
+httpx>=0.24.0
+pillow>=9.0.0
+pydantic>=1.10.0
+rapidfuzz>=3.0.0
+pyyaml>=6.0
+sqlmodel>=0.0.8
+
+# 开发依赖 (可选)
+pytest>=7.0.0
+pytest-asyncio>=0.21.0
+black>=23.0.0
+isort>=5.12.0
