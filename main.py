@@ -30,12 +30,12 @@ from .routing import (
 )
 
 HELP = """表情包制作
-表情列表 [页码]：查看可用表情
+表情列表：一张图查看全部可用表情
 表情详情 <名称>：查看图片、文字和额外参数要求
 表情预览 <名称>：查看示例图片
 表情搜索 <关键词>：搜索表情
 表情标签 <标签>：按标签查询
-表情分类 [页码]、标签列表 [页码]：查看分类与标签
+表情分类、标签列表：查看分类与标签
 <表情关键词> [文字] [图片/@用户]：制作表情
 表情 <表情关键词> [文字]：首次使用时也可调用
 随机表情 [文字] [图片/@用户]：从参数适用的表情中选择
@@ -317,11 +317,12 @@ class AstrMemesAPI(Star):
             return [await self.make(event, random.choice(choices), images, texts, args, random_info=True)]
         if operation == "list":
             memes = self.manager.available(scope)
-            page, pages, selected = self.page(memes, argument)
-            image = await self.api.render_list(selected)
+            if not memes:
+                raise MemeError("当前没有可用表情，请检查表情目录和启用状态。")
+            image = await self.api.render_list(memes)
             return [
                 event.chain_result([
-                    Plain(f"可用表情共 {len(memes)} 个，第 {page}/{pages} 页。发送【表情列表 页码】翻页。\n"),
+                    Plain(f"可用表情共 {len(memes)} 个。\n"),
                     Image.fromBytes(image),
                 ])
             ]
@@ -340,11 +341,8 @@ class AstrMemesAPI(Star):
             memes = self.manager.search(argument, scope, tag_only=operation == "tag")
             if not memes:
                 return [event.plain_result(f"未找到与【{argument}】匹配的可用表情。")]
-            selected = memes[:self.settings.list_page_size]
             caption = f"找到 {len(memes)} 个表情：\n"
-            caption += "\n".join(f"{meme.title}（{meme.key}）" for meme in selected)
-            if len(memes) > len(selected):
-                caption += "\n请使用更具体的关键词缩小范围。"
+            caption += "\n".join(f"{meme.title}（{meme.key}）" for meme in memes)
             return [event.plain_result(caption)]
         if operation in {"categories", "tags"}:
             tags = {}
@@ -352,9 +350,10 @@ class AstrMemesAPI(Star):
                 for tag in meme.tags or {"未分类"}:
                     tags.setdefault(tag, []).append(meme.title)
             ordered = sorted(tags.items(), key=lambda item: (-len(item[1]), item[0]))
-            page, pages, selected = self.page(ordered, argument)
-            lines = [f"表情分类与标签，共 {len(ordered)} 类，第 {page}/{pages} 页："]
-            for tag, titles in selected:
+            if not ordered:
+                raise MemeError("当前没有可用分类与标签，请检查表情目录和启用状态。")
+            lines = [f"表情分类与标签，共 {len(ordered)} 类："]
+            for tag, titles in ordered:
                 line = f"{tag}（{len(titles)} 个）"
                 if operation == "categories":
                     line += "：" + "、".join(titles[:3])
@@ -412,16 +411,6 @@ class AstrMemesAPI(Star):
             chain.append(Plain(f"随机表情：{meme.title}\n"))
         chain.append(Image.fromBytes(image))
         return event.chain_result(chain)
-
-    def page(self, items: list, argument: str) -> tuple[int, int, list]:
-        if not items:
-            raise MemeError("当前没有可用条目，请检查表情目录和启用状态。")
-        number = int(argument) if argument else 1
-        size = self.settings.list_page_size
-        pages = (len(items) + size - 1) // size
-        if not 1 <= number <= pages:
-            raise MemeError(f"页码范围为 1 至 {pages}。")
-        return number, pages, items[(number - 1) * size:number * size]
 
     @staticmethod
     def detail(meme: MemeInfo) -> str:

@@ -50,11 +50,5 @@
     "description": "API 最大并发请求数",
     "default": 4,
     "hint": "范围 1 至 16；用于目录加载和图片生成。"
-  },
-  "list_page_size": {
-    "type": "int",
-    "description": "每页表情数量",
-    "default": 60,
-    "hint": "范围 1 至 100；发送“表情列表 2”查看第二页。"
   }
 }

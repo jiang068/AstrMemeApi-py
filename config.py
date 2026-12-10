@@ -13,7 +13,6 @@ class Settings(BaseModel):
     memes_random_meme_show_info: bool = True
     request_timeout: int = Field(default=300, ge=1, le=600)
     max_parallel_requests: int = Field(default=4, ge=1, le=16)
-    list_page_size: int = Field(default=60, ge=1, le=100)
 
     @field_validator("meme_generator_base_url")
     @classmethod
