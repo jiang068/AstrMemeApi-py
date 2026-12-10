@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -36,6 +37,7 @@ class MemeManager:
         self.triggers: list[tuple[re.Pattern, str]] = []
         self.loaded = False
         self.lock = asyncio.Lock()
+        self.on_catalog_changed: Callable[[], None] | None = None
 
     async def load_local(self):
         if self.rules_path.exists():
@@ -51,15 +53,23 @@ class MemeManager:
         for meme in sorted(memes.values(), key=lambda meme: meme.key):
             for name in [meme.key, *meme.keywords]:
                 if name.strip():
-                    names.setdefault(name.casefold(), meme.key)
+                    names.setdefault(name.strip().casefold(), meme.key)
         triggers = [
-            (re.compile(re.escape(name) + r"(?=$|\s)", re.IGNORECASE), key)
+            (
+                re.compile(
+                    r"\s+".join(re.escape(part) for part in name.split()) + r"(?=$|\s)",
+                    re.IGNORECASE,
+                ),
+                key,
+            )
             for name, key in sorted(names.items(), key=lambda item: len(item[0]), reverse=True)
         ]
         self.memes = memes
         self.names = names
         self.triggers = triggers
         self.loaded = True
+        if self.on_catalog_changed is not None:
+            self.on_catalog_changed()
 
     async def ensure_loaded(self):
         async with self.lock:

@@ -9,6 +9,8 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star
+from astrbot.core.star.star import star_map
+from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .api import MemeAPI, MemeError, MemeInfo, ParameterError
@@ -16,11 +18,14 @@ from .config import Settings
 from .manager import MemeManager
 from .media import MediaInputs
 from .routing import (
-    AdminCommandFilter,
+    ADMIN_COMMANDS,
+    MAKE_PREFIXES,
+    RESERVED_NAMES,
+    USER_COMMANDS,
     Command,
-    MemeCommandFilter,
-    Router,
-    UserCommandFilter,
+    command_argument,
+    command_pattern,
+    message_text,
     scope_key,
 )
 
@@ -74,42 +79,196 @@ class AstrMemesAPI(Star):
         directory = Path(get_astrbot_data_path()) / "plugin_data" / "astrbot_plugin_astrmemesapi"
         self.manager = MemeManager(self.api, self.settings, directory)
         self.media = MediaInputs(context)
-        self.router = Router(self.manager)
+        self.dynamic_handlers = []
 
     async def initialize(self):
+        self.manager.on_catalog_changed = self.register_meme_commands
         try:
             await self.manager.load_local()
             if self.settings.memes_check_resources_on_startup:
                 await self.manager.refresh()
         except Exception:
+            self.manager.on_catalog_changed = None
+            self.remove_meme_commands()
             await self.api.close()
             raise
-        MemeCommandFilter.router = self.router
 
     async def terminate(self):
-        if MemeCommandFilter.router is self.router:
-            MemeCommandFilter.router = None
+        self.manager.on_catalog_changed = None
+        self.remove_meme_commands()
         await self.api.close()
 
-    @filter.custom_filter(UserCommandFilter)
-    async def user_command(self, event: AstrMessageEvent):
+    def remove_meme_commands(self):
+        removed = {handler.handler_full_name for handler in self.dynamic_handlers}
+        for handler in self.dynamic_handlers:
+            star_handlers_registry.remove(handler)
+        self.dynamic_handlers.clear()
+        metadata = star_map.get(__name__)
+        if metadata is not None:
+            metadata.star_handler_full_names = [
+                name for name in metadata.star_handler_full_names if name not in removed
+            ]
+
+    def register_meme_commands(self):
+        names_by_key = {}
+        reserved = {value.casefold() for value in (*RESERVED_NAMES, *MAKE_PREFIXES)}
+        for name, key in self.manager.names.items():
+            if name not in reserved:
+                names_by_key.setdefault(key, []).append(name)
+        self.remove_meme_commands()
+        for index, (key, names) in enumerate(sorted(names_by_key.items())):
+            handler = self.meme_handler(key)
+            handler.__name__ = f"make_catalog_meme_{index}"
+            handler.__module__ = __name__
+            pattern = command_pattern(names, excluded=(*RESERVED_NAMES, *MAKE_PREFIXES))
+            filter.regex(pattern, desc=f"制作表情：{self.manager.memes[key].title}")(handler)
+            metadata = star_handlers_registry.get_handler_by_full_name(
+                f"{__name__}_{handler.__name__}"
+            )
+            if metadata is None:
+                raise RuntimeError(f"表情命令注册失败：{key}")
+            self.dynamic_handlers.append(metadata)
+        plugin = star_map.get(__name__)
+        if plugin is not None:
+            plugin.star_handler_full_names.extend(
+                handler.handler_full_name for handler in self.dynamic_handlers
+            )
+        logger.info(f"[AstrMemesApi] 已注册 {len(self.dynamic_handlers)} 个表情制作命令")
+
+    def meme_handler(self, key: str):
+        async def handle(event: AstrMessageEvent):
+            matched = self.manager.match(message_text(event))
+            # 有空格的长关键词可能同时匹配短关键词，仅处理最长的匹配项。
+            if matched is None or matched[0] != key:
+                return
+            async for result in self.run_user(event, Command("make", matched[1], key)):
+                yield result
+
+        return handle
+
+    async def run_user(self, event: AstrMessageEvent, command: Command):
         event.stop_event()
-        command = event.get_extra("astrmemes_command")
         try:
             for result in await self.handle_user(event, command):
                 yield result
         except Exception as error:
             yield self.error_result(event, error)
 
-    @filter.permission_type(filter.PermissionType.ADMIN)
-    @filter.custom_filter(AdminCommandFilter)
-    async def admin_command(self, event: AstrMessageEvent):
+    async def run_admin(self, event: AstrMessageEvent, command: Command):
         event.stop_event()
-        command = event.get_extra("astrmemes_command")
         try:
             yield await self.handle_admin(event, command)
         except Exception as error:
             yield self.error_result(event, error)
+
+    async def dispatch_user(self, event: AstrMessageEvent, operation: str):
+        argument = command_argument(event, USER_COMMANDS[operation])
+        async for result in self.run_user(event, Command(operation, argument)):
+            yield result
+
+    async def dispatch_admin(self, event: AstrMessageEvent, operation: str):
+        argument = command_argument(event, ADMIN_COMMANDS[operation])
+        async for result in self.run_admin(event, Command(operation, argument)):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["help"]))
+    async def meme_help(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "help"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["list"]))
+    async def meme_list(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "list"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["info"]))
+    async def meme_info(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "info"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["preview"]))
+    async def meme_preview(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "preview"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["categories"]))
+    async def meme_categories(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "categories"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["search"]))
+    async def meme_search(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "search"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["tag"]))
+    async def meme_tag(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "tag"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["tags"]))
+    async def meme_tags(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "tags"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["random"]))
+    async def meme_random(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "random"):
+            yield result
+
+    @filter.regex(command_pattern(USER_COMMANDS["status"]))
+    async def plugin_status(self, event: AstrMessageEvent):
+        async for result in self.dispatch_user(event, "status"):
+            yield result
+
+    @filter.regex(command_pattern(MAKE_PREFIXES, excluded=RESERVED_NAMES))
+    async def make_named_meme(self, event: AstrMessageEvent):
+        argument = command_argument(event, MAKE_PREFIXES)
+        operation = "make" if argument else "help"
+        async for result in self.run_user(event, Command(operation, argument)):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["refresh"]))
+    async def refresh_memes(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "refresh"):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["enable"]))
+    async def enable_meme(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "enable"):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["disable"]))
+    async def disable_meme(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "disable"):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["global_enable"]))
+    async def global_enable_meme(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "global_enable"):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["global_disable"]))
+    async def global_disable_meme(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "global_disable"):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["meme_status"]))
+    async def meme_status(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "meme_status"):
+            yield result
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.regex(command_pattern(ADMIN_COMMANDS["statistics"]))
+    async def meme_statistics(self, event: AstrMessageEvent):
+        async for result in self.dispatch_admin(event, "statistics"):
+            yield result
 
     def error_result(self, event: AstrMessageEvent, error: Exception):
         logger.exception("[AstrMemesApi] 命令处理失败")

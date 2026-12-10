@@ -1,13 +1,9 @@
 import json
 import re
 from dataclasses import dataclass
-from typing import ClassVar
 
-from astrbot.api import AstrBotConfig
-from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import At, Plain
-
-from .manager import MemeManager
 
 USER_COMMANDS = {
     "help": ("表情制作", "表情帮助", "表情包帮助", "meme帮助", "meme help"),
@@ -30,6 +26,35 @@ ADMIN_COMMANDS = {
     "meme_status": ("表情状态",),
     "statistics": ("表情包统计",),
 }
+MAKE_PREFIXES = ("制作表情", "表情", "meme")
+RESERVED_NAMES = tuple(
+    name
+    for commands in (USER_COMMANDS, ADMIN_COMMANDS)
+    for names in commands.values()
+    for name in names
+)
+LEADING_MENTIONS = r"(?:<@!?[^>]+>\s*|<qqbot-at-user\b[^>]*?/\s*>\s*)*"
+
+
+def name_pattern(names) -> str:
+    return "|".join(
+        r"\s+".join(re.escape(part) for part in name.split())
+        for name in sorted(names, key=len, reverse=True)
+    )
+
+
+def command_pattern(names, excluded=()) -> str:
+    boundary = r"(?=$|\s|<@|<qqbot-at-user\b)"
+    exclusions = rf"(?!(?:{name_pattern(excluded)}){boundary})" if excluded else ""
+    return rf"(?i)^\s*{LEADING_MENTIONS}/?{exclusions}(?:{name_pattern(names)}){boundary}"
+
+
+def command_argument(event: AstrMessageEvent, names) -> str:
+    text = message_text(event)
+    match = re.match(command_pattern(names), text)
+    if match is None:
+        raise ValueError("消息内容与已注册的表情命令不符")
+    return text[match.end():].strip()
 
 
 @dataclass(frozen=True)
@@ -37,7 +62,6 @@ class Command:
     operation: str
     argument: str = ""
     meme_key: str = ""
-    admin: bool = False
 
 
 def scope_key(event: AstrMessageEvent) -> str:
@@ -58,7 +82,7 @@ def mentioned_users(event: AstrMessageEvent) -> list[str]:
                 continue
             if user_id not in {"", "0", "all", "qq_official", "unknown_selfid"}:
                 users.append(user_id)
-    source = event.message_obj.raw_message
+    source = getattr(event.message_obj, "raw_message", None)
     for mention in getattr(source, "mentions", ()):
         user_id = str(getattr(mention, "id", "") or "")
         if user_id and not getattr(mention, "is_you", False) and user_id not in users:
@@ -73,56 +97,5 @@ def message_text(event: AstrMessageEvent) -> str:
         escaped = re.escape(user_id)
         text = re.sub(rf"<@!?{escaped}>", " ", text)
         text = re.sub(rf'<qqbot-at-user\s+id=[\"\']{escaped}[\"\']\s*/>', " ", text)
-    return text.strip().removeprefix("/").strip()
-
-
-class Router:
-    def __init__(self, manager: MemeManager):
-        self.manager = manager
-        aliases = []
-        for admin, commands in ((False, USER_COMMANDS), (True, ADMIN_COMMANDS)):
-            for operation, names in commands.items():
-                for name in names:
-                    aliases.append((name, operation, admin))
-        self.aliases = [
-            (re.compile(re.escape(name) + r"(?=$|\s)", re.IGNORECASE), operation, admin)
-            for name, operation, admin in sorted(aliases, key=lambda item: len(item[0]), reverse=True)
-        ]
-
-    def resolve(self, event: AstrMessageEvent) -> Command | None:
-        text = message_text(event)
-        for pattern, operation, admin in self.aliases:
-            match = pattern.match(text)
-            if match:
-                return Command(operation, text[match.end():].strip(), admin=admin)
-        prefix = re.match(r"(?:制作表情|表情|meme)(?:\s+|$)", text, re.IGNORECASE)
-        if prefix:
-            argument = text[prefix.end():].strip()
-            return Command("make", argument) if argument else Command("help")
-        matched = self.manager.match(text)
-        if matched:
-            key, argument = matched
-            return Command("make", argument, key)
-        return None
-
-
-class MemeCommandFilter(filter.CustomFilter):
-    router: ClassVar[Router | None] = None
-    admin = False
-
-    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
-        if self.router is None:
-            return False
-        command = self.router.resolve(event)
-        if command is None or command.admin != self.admin:
-            return False
-        event.set_extra("astrmemes_command", command)
-        return True
-
-
-class UserCommandFilter(MemeCommandFilter):
-    admin = False
-
-
-class AdminCommandFilter(MemeCommandFilter):
-    admin = True
+    text = re.sub(rf"^{LEADING_MENTIONS}", "", text.strip(), count=1)
+    return text.removeprefix("/").strip()
