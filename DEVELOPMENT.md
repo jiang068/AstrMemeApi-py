@@ -30,6 +30,8 @@
 
 图片取自 `Image`、引用消息取自 `Reply.chain`、提及取自 `At`，兼容旧版 QQ 官方原始消息提供的 `mentions`。图片通过 `Image.convert_to_base64()` 读取，框架负责处理 URL、文件和 base64；结果通过 `Image.fromBytes()` 发送。
 
+文字参数仅从消息链的 `Plain` 组件提取，其他组件在文字中保留空白分隔。被提及用户通过 `At` 提供头像，框架生成的提及展示文字不计入模板文字数量。
+
 获取头像时，优先使用 AstrBot 的 `sender_avatar` 与事件提供的 `get_user_info()`。旧版适配器缺少用户信息方法时，QQ 官方使用平台实例的 AppID 和用户 OpenID，OneBot 使用数字 QQ 头像地址。OpenID 始终保留字符串。
 
 聊天管理范围使用平台实例 ID、聊天类型、原始群 ID 或用户 ID 组合，群 ID 通过 `event.get_group_id()` 获取。

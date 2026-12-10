@@ -93,7 +93,11 @@ def mentioned_users(event: AstrMessageEvent) -> list[str]:
 
 
 def message_text(event: AstrMessageEvent) -> str:
-    text = event.get_message_str()
+    # 文字参数仅取 Plain，At 的展示昵称和其他消息组件以空白分隔。
+    text = "".join(
+        component.text if isinstance(component, Plain) else " "
+        for component in event.get_messages()
+    )
     # 部分 QQ 适配器在 Plain 中保留提及标记，用户身份仍取自框架消息组件。
     for user_id in [*mentioned_users(event), str(event.get_self_id())]:
         escaped = re.escape(user_id)
