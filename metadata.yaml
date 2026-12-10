@@ -1,0 +1,7 @@
+name: astrbot_plugin_astrmemesapi
+display_name: AstrMemesApi 表情包制作
+desc: 对接 Python 版 meme-generator API，支持表情制作、随机表情、图片列表、搜索与管理员开关。
+version: "1.0.0"
+author: jiang068
+astrbot_version: ">=4.26.7,<5"
+category: entertainment

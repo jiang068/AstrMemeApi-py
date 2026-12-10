@@ -1,0 +1,60 @@
+{
+  "meme_generator_base_url": {
+    "type": "string",
+    "description": "Meme 生成器 API 地址",
+    "default": "http://127.0.0.1:2400",
+    "hint": "填写 Python 版 meme-generator 的 HTTP 服务地址。AstrBot 使用 Docker 时，127.0.0.1 指 AstrBot 容器自身。"
+  },
+  "memes_disabled_list": {
+    "type": "list",
+    "description": "全局禁用表情列表",
+    "default": [],
+    "hint": "填写表情标识或完整关键词。该列表优先于聊天中的启用命令。"
+  },
+  "memes_check_resources_on_startup": {
+    "type": "bool",
+    "description": "启动时从 API 刷新表情目录",
+    "default": false,
+    "hint": "关闭时读取上次保存的目录，首次使用表情列表或制作命令时加载。开启后，启动时刷新失败会直接报告加载错误。"
+  },
+  "memes_prompt_params_error": {
+    "type": "bool",
+    "description": "显示完整参数错误",
+    "default": false,
+    "hint": "关闭时显示简短提示与详情命令；开启时附带 API 返回的完整参数错误。"
+  },
+  "memes_use_sender_when_no_image": {
+    "type": "bool",
+    "description": "图片不足时使用发送者头像",
+    "default": true,
+    "hint": "需要一张图且未提供图片时使用自己的头像；需要两张图且只提供一张时，将自己的头像放在第一张。"
+  },
+  "memes_use_default_when_no_text": {
+    "type": "bool",
+    "description": "无文字时使用表情默认文字",
+    "default": true
+  },
+  "memes_random_meme_show_info": {
+    "type": "bool",
+    "description": "随机表情显示名称",
+    "default": true
+  },
+  "request_timeout": {
+    "type": "int",
+    "description": "API 请求超时秒数",
+    "default": 300,
+    "hint": "范围 1 至 600 秒。"
+  },
+  "max_parallel_requests": {
+    "type": "int",
+    "description": "API 最大并发请求数",
+    "default": 4,
+    "hint": "范围 1 至 16；用于目录加载和图片生成。"
+  },
+  "list_page_size": {
+    "type": "int",
+    "description": "每页表情数量",
+    "default": 60,
+    "hint": "范围 1 至 100；发送“表情列表 2”查看第二页。"
+  }
+}
