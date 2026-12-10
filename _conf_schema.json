@@ -21,7 +21,7 @@
     "type": "bool",
     "description": "显示完整参数错误",
     "default": false,
-    "hint": "关闭时显示简短提示与详情命令；开启时附带 API 返回的完整参数错误。"
+    "hint": "始终显示图片、文字的数量要求和当前数量；开启后附带生成服务返回的完整参数错误。"
   },
   "memes_use_sender_when_no_image": {
     "type": "bool",

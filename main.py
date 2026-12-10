@@ -263,10 +263,14 @@ class AstrMemesAPI(Star):
         await self.dispatch_admin(event, "statistics")
 
     def error_result(self, event: AstrMessageEvent, error: Exception):
+        if isinstance(error, ParameterError):
+            logger.warning(f"[AstrMemesApi] 参数不符合要求：{error.detail or error}")
+            message = f"⚠️ {error}"
+            if self.settings.memes_prompt_params_error and error.detail:
+                message += f"\n\n详细原因：{error.detail}"
+            return event.plain_result(message)
         logger.exception("[AstrMemesApi] 命令处理失败")
-        if isinstance(error, ParameterError) and not self.settings.memes_prompt_params_error:
-            message = "表情参数不符，请发送【表情详情 表情名称】查看图片和文字要求。"
-        elif isinstance(error, httpx.TimeoutException):
+        if isinstance(error, httpx.TimeoutException):
             message = "Meme API 请求超时，请稍后重试。"
         elif isinstance(error, httpx.RequestError):
             message = "Meme API 连接失败，请检查插件配置中的 API 地址和服务运行状态。"
@@ -382,6 +386,56 @@ class AstrMemesAPI(Star):
             and params.min_texts <= text_count <= params.max_texts
         )
 
+    @staticmethod
+    def count_requirement(minimum: int, maximum: int, unit: str) -> str:
+        if maximum == 0:
+            return "无需提供"
+        if minimum == maximum:
+            return f"需要 {minimum} {unit}"
+        if minimum == 0:
+            return f"可选，最多 {maximum} {unit}"
+        return f"需要 {minimum}～{maximum} {unit}"
+
+    def parameter_hint(self, meme: MemeInfo, image_count: int, texts: list[str]) -> str:
+        params = meme.params_type
+        effective_images = self.image_count(meme, image_count)
+        effective_texts = self.effective_texts(meme, texts)
+        text_count = len(effective_texts)
+        images_ok = params.min_images <= effective_images <= params.max_images
+        texts_ok = params.min_texts <= text_count <= params.max_texts
+        image_status = f"当前 {image_count} 张"
+        if effective_images > image_count:
+            image_status += f"，将自动补充本人头像，合计 {effective_images} 张"
+        text_status = f"当前 {text_count} 段"
+        if not texts and effective_texts:
+            text_status += "（使用默认文字）"
+        lines = [
+            f"【{meme.title}】参数不符合要求",
+            f"{'✅' if images_ok else '❌'} 图片："
+            f"{self.count_requirement(params.min_images, params.max_images, '张')}；{image_status}。",
+            f"{'✅' if texts_ok else '❌'} 文字："
+            f"{self.count_requirement(params.min_texts, params.max_texts, '段')}；{text_status}。",
+        ]
+        if not images_ok:
+            if params.max_images == 0:
+                lines.append("请移除附带的图片和作为图片输入的 @用户。")
+            elif effective_images < params.min_images:
+                if params.min_images == 2 and image_count == 0 and self.settings.memes_use_sender_when_no_image:
+                    lines.append("请附带一张图片或 @一位用户，另一张会自动使用你的头像。")
+                else:
+                    lines.append(f"请再补充 {params.min_images - effective_images} 张图片，可发送图片或 @用户。")
+            else:
+                lines.append(f"请减少 {effective_images - params.max_images} 张图片或对应的 @用户。")
+        if not texts_ok:
+            if params.max_texts == 0:
+                lines.append("请移除命令后的文字。")
+            elif text_count < params.min_texts:
+                lines.append(f"请再补充 {params.min_texts - text_count} 段文字；各段用空格分开，段内空格用引号包住。")
+            else:
+                lines.append(f"请减少 {text_count - params.max_texts} 段文字；同一段中的空格用引号包住。")
+        lines.append(f"发送【表情详情 {meme.key}】查看用法。")
+        return "\n".join(lines)
+
     async def make(
         self,
         event: AstrMessageEvent,
@@ -392,11 +446,7 @@ class AstrMemesAPI(Star):
         random_info: bool = False,
     ):
         if not self.accepts(meme, len(images), texts):
-            params = meme.params_type
-            raise ParameterError(
-                f"【{meme.title}】需要 {params.min_images}～{params.max_images} 张图片、"
-                f"{params.min_texts}～{params.max_texts} 段文字。"
-            )
+            raise ParameterError(self.parameter_hint(meme, len(images), texts))
         if self.image_count(meme, len(images)) > len(images):
             logger.info(f"[AstrMemesApi] 读取发送者头像：{meme.key}")
             images = [await self.media.avatar(event, event.get_sender_id()), *images]
@@ -404,7 +454,12 @@ class AstrMemesAPI(Star):
         logger.info(
             f"[AstrMemesApi] 请求生成表情：{meme.key}，图片 {len(images)} 张，文字 {len(texts)} 段"
         )
-        image = await self.api.generate(meme.key, images, texts, args)
+        try:
+            image = await self.api.generate(meme.key, images, texts, args)
+        except ParameterError as error:
+            hint = self.parameter_hint(meme, len(images), texts)
+            hint += "\n图片、文字或额外参数未通过检查，请按表情详情核对输入。"
+            raise ParameterError(hint, detail=str(error)) from error
         logger.info(f"[AstrMemesApi] 表情生成完成：{meme.key}")
         chain = []
         if random_info and self.settings.memes_random_meme_show_info:
@@ -420,8 +475,8 @@ class AstrMemesAPI(Star):
             f"标识：{meme.key}",
             f"关键词：{'、'.join(meme.keywords)}",
             f"标签：{'、'.join(sorted(meme.tags)) or '未分类'}",
-            f"图片：{params.min_images}～{params.max_images} 张",
-            f"文字：{params.min_texts}～{params.max_texts} 段",
+            f"图片：{AstrMemesAPI.count_requirement(params.min_images, params.max_images, '张')}",
+            f"文字：{AstrMemesAPI.count_requirement(params.min_texts, params.max_texts, '段')}",
             f"默认文字：{' / '.join(params.default_texts) or '无'}",
         ]
         if params.args_type:
