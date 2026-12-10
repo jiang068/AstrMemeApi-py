@@ -82,11 +82,13 @@ def mentioned_users(event: AstrMessageEvent) -> list[str]:
                 continue
             if user_id not in {"", "0", "all", "qq_official", "unknown_selfid"}:
                 users.append(user_id)
-    source = getattr(event.message_obj, "raw_message", None)
-    for mention in getattr(source, "mentions", ()):
-        user_id = str(getattr(mention, "id", "") or "")
-        if user_id and not getattr(mention, "is_you", False) and user_id not in users:
-            users.append(user_id)
+    # OneBot 使用 At 组件；QQ 官方原始消息中的 mentions 为可选字段。
+    if event.get_platform_name() in {"qq_official", "qq_official_webhook"}:
+        source = getattr(event.message_obj, "raw_message", None)
+        for mention in getattr(source, "mentions", None) or ():
+            user_id = str(getattr(mention, "id", "") or "")
+            if user_id and not getattr(mention, "is_you", False) and user_id not in users:
+                users.append(user_id)
     return list(dict.fromkeys(users))
 
 
